@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, Animated, Platform, Pressable, useWindowDimensions } from 'react-native';
+import { View, Text, Animated, Platform, Pressable, Alert, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { Accelerometer } from 'expo-sensors';
 import PlanetObject from './PlanetObject';
 import {
   PlanetTrial,
@@ -14,6 +15,12 @@ import {
 
 const TINT_COLORS   = ['#FF6B6B', '#FFD93D', '#6BCB77', '#4D96FF', '#C77DFF', '#FF9F1C'];
 const GAME_DURATION = 60;
+
+// Shake-to-pause tuning
+const SHAKE_THRESHOLD_G   = 1.8;   // combined acceleration delta that counts as one shake
+const SHAKE_COUNT_TARGET  = 5;     // shakes required to trigger the pause dialog
+const SHAKE_WINDOW_MS     = 3000;  // shakes must land within this rolling window
+const SHAKE_DEBOUNCE_MS   = 300;   // min gap between counted shakes (avoids one flick = many counts)
 
 function shuffleColors(): string[] {
   const c = [...TINT_COLORS];
@@ -97,6 +104,8 @@ interface PlanetData {
 interface Props {
   participantInfo: ParticipantInfo;
   onGameOver: (sessionData: SessionData) => void;
+  onQuit: () => void;
+  onRestart: () => void;
 }
 
 function shuffleZones(): number[] {
@@ -108,7 +117,7 @@ function shuffleZones(): number[] {
   return z;
 }
 
-export default function GameScreen({ participantInfo, onGameOver }: Props) {
+export default function GameScreen({ participantInfo, onGameOver, onQuit, onRestart }: Props) {
   const { width, height } = useWindowDimensions();
   const [planets,      setPlanets]      = useState<PlanetData[]>([]);
   const [score,        setScore]        = useState(0);
@@ -132,6 +141,11 @@ export default function GameScreen({ participantInfo, onGameOver }: Props) {
   const lastKillTs       = useRef(0);
   const zoneQueue        = useRef<number[]>([]);
   const colorQueue       = useRef<string[]>([]);
+
+  // Shake-to-pause
+  const pausedRef      = useRef(false);
+  const shakeTimestamps = useRef<number[]>([]);
+  const lastShakeTs     = useRef(0);
 
   const trialsRef     = useRef<PlanetTrial[]>([]);
   const missedTapsRef = useRef<MissedTap[]>([]);
@@ -158,6 +172,7 @@ export default function GameScreen({ participantInfo, onGameOver }: Props) {
   // Countdown
   useEffect(() => {
     const interval = setInterval(() => {
+      if (pausedRef.current) return;
       setTimeLeft((prev) => {
         if (prev <= 1) {
           clearInterval(interval);
@@ -220,7 +235,7 @@ export default function GameScreen({ participantInfo, onGameOver }: Props) {
     const lastSpawn = { ts: 0 };
 
     const interval = setInterval(() => {
-      if (!gameActiveRef.current) return;
+      if (!gameActiveRef.current || pausedRef.current) return;
 
       const elapsed = GAME_DURATION - timeLeftRef.current;
       const phase   = getResearchPhase(elapsed);
@@ -258,6 +273,60 @@ export default function GameScreen({ participantInfo, onGameOver }: Props) {
 
     return () => clearInterval(interval);
   }, [width, height]);
+
+  // Shake-to-pause: 5 shakes within a rolling window opens a Quit/Restart/Cancel dialog.
+  // Quit and Restart both discard the in-progress round entirely — no partial data
+  // is ever persisted for an interrupted session.
+  useEffect(() => {
+    let subscription: ReturnType<typeof Accelerometer.addListener> | null = null;
+
+    Accelerometer.isAvailableAsync().then((available) => {
+      if (!available) return;
+      Accelerometer.setUpdateInterval(100);
+      subscription = Accelerometer.addListener(({ x, y, z }) => {
+        if (pausedRef.current || !gameActiveRef.current) return;
+
+        const magnitude = Math.sqrt(x * x + y * y + z * z);
+        const delta      = Math.abs(magnitude - 1); // 1g baseline at rest
+        const now         = Date.now();
+
+        if (delta < SHAKE_THRESHOLD_G || now - lastShakeTs.current < SHAKE_DEBOUNCE_MS) return;
+        lastShakeTs.current = now;
+
+        const recent = shakeTimestamps.current.filter(ts => now - ts < SHAKE_WINDOW_MS);
+        recent.push(now);
+        shakeTimestamps.current = recent;
+
+        if (recent.length >= SHAKE_COUNT_TARGET) {
+          shakeTimestamps.current = [];
+          pausedRef.current = true;
+          Alert.alert(
+            'Game Paused',
+            'All progress in this round will be lost if you quit or restart. What would you like to do?',
+            [
+              {
+                text: 'Quit',
+                style: 'destructive',
+                onPress: onQuit,
+              },
+              {
+                text: 'Restart',
+                onPress: onRestart,
+              },
+              {
+                text: 'Cancel',
+                style: 'cancel',
+                onPress: () => { pausedRef.current = false; },
+              },
+            ],
+            { cancelable: false },
+          );
+        }
+      });
+    });
+
+    return () => subscription?.remove();
+  }, [onQuit, onRestart]);
 
   const removePlanet = useCallback((id: string) => {
     setPlanets((prev) => {

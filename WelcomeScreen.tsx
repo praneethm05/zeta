@@ -2,9 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Dimensions,
+  KeyboardAvoidingView,
   Modal,
   Platform,
   Pressable,
+  ScrollView,
+  Share,
   StatusBar as RNStatusBar,
   StyleSheet,
   Switch,
@@ -20,7 +23,8 @@ import { useFonts, Syncopate_700Bold } from '@expo-google-fonts/syncopate';
 import { SpaceGrotesk_400Regular, SpaceGrotesk_600SemiBold } from '@expo-google-fonts/space-grotesk';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
-  getSettings, saveSettings, getStorageSizeBytes, clearSessions, AppSettings,
+  getSettings, saveSettings, getStorageSizeBytes, clearSessions, getAllSessions,
+  AppSettings, SessionData,
 } from './utils/dataLogger';
 
 const { width, height } = Dimensions.get('window');
@@ -58,6 +62,14 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function formatTs(iso: string): string {
+  const d = new Date(iso);
+  const mon  = d.toLocaleString('default', { month: 'short' });
+  const day  = d.getDate();
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return `${mon} ${day}  ${time}`;
+}
+
 interface Props {
   onBegin?: () => void;
 }
@@ -77,8 +89,43 @@ export default function WelcomeScreen({ onBegin }: Props) {
   const [dataSize,         setDataSize]         = useState(0);
   const [deleteVisible,    setDeleteVisible]    = useState(false);
   const [confirmText,      setConfirmText]      = useState('');
+  const [viewDataVisible,  setViewDataVisible]  = useState(false);
+  const [allSessions,      setAllSessions]      = useState<SessionData[]>([]);
 
   const CONFIRM_PHRASE = 'I confirm this is not a mistake';
+
+  // Group all sessions by player (name+age key), newest first per group
+  const playerGroups: Array<{ key: string; name: string; age: number; sessions: SessionData[] }> =
+    (() => {
+      const map = new Map<string, { name: string; age: number; sessions: SessionData[] }>();
+      allSessions.forEach(s => {
+        const k = `${s.participant.name}__${s.participant.age}`;
+        if (!map.has(k)) map.set(k, { name: s.participant.name, age: s.participant.age, sessions: [] });
+        map.get(k)!.sessions.push(s);
+      });
+      return Array.from(map.entries()).map(([key, v]) => ({ key, ...v }));
+    })();
+
+  const shareJson = async (json: string, title: string) => {
+    if (Platform.OS === 'web') {
+      console.log(`[Zeta Export] ${title}`, json);
+      Alert.alert('Exported', 'Data logged to browser console.');
+      return;
+    }
+    try { await Share.share({ title, message: json }); }
+    catch (e) { console.error('[Zeta] share failed:', e); }
+  };
+
+  const handleShareOne = (s: SessionData) =>
+    shareJson(JSON.stringify(s, null, 2), `Zeta — ${formatTs(s.session_ts)}`);
+
+  const handleSharePlayerGroup = (name: string, age: number, sessions: SessionData[]) =>
+    shareJson(JSON.stringify(sessions, null, 2), `Zeta — ${name} (${sessions.length})`);
+
+  const handleShareAll = async () => {
+    const sessions = await getAllSessions();
+    shareJson(JSON.stringify(sessions, null, 2), `Zeta All Sessions (${sessions.length})`);
+  };
 
   useEffect(() => {
     getSettings().then(setSettings);
@@ -90,6 +137,12 @@ export default function WelcomeScreen({ onBegin }: Props) {
       getStorageSizeBytes().then(setDataSize);
     }
   }, [settingsVisible]);
+
+  useEffect(() => {
+    if (viewDataVisible) {
+      getAllSessions().then(s => setAllSessions([...s].reverse())); // newest first
+    }
+  }, [viewDataVisible]);
 
   useEffect(() => {
     Animated.sequence([
@@ -174,14 +227,167 @@ export default function WelcomeScreen({ onBegin }: Props) {
         visible={settingsVisible}
         transparent
         animationType="slide"
-        onRequestClose={() => { setDeleteVisible(false); setSettingsVisible(false); }}
+        onRequestClose={() => { setDeleteVisible(false); setViewDataVisible(false); setSettingsVisible(false); }}
       >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.50)', justifyContent: 'flex-end' }}>
+        <KeyboardAvoidingView
+          style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.50)', justifyContent: 'flex-end' }}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={{ backgroundColor: '#0D0D1A', borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingTop: 20, paddingHorizontal: 28, paddingBottom: 48 }}>
 
             <View style={{ width: 40, height: 4, backgroundColor: '#2A2A50', borderRadius: 2, alignSelf: 'center', marginBottom: 24 }} />
 
-            {!deleteVisible ? (
+            {deleteVisible ? (
+              <>
+                <Text style={{ fontFamily: 'Syncopate_700Bold', fontSize: 13, color: '#FF4444', letterSpacing: 4, marginBottom: 10 }}>
+                  DANGER ZONE
+                </Text>
+                <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', fontSize: 13, color: '#E8E8F0', marginBottom: 20, lineHeight: 20 }}>
+                  Permanently erases all session data from every participant. Type the phrase below to confirm:
+                </Text>
+
+                <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 12, color: '#FF4444', marginBottom: 10, letterSpacing: 0.5 }}>
+                  {CONFIRM_PHRASE}
+                </Text>
+
+                <TextInput
+                  value={confirmText}
+                  onChangeText={setConfirmText}
+                  placeholder="Type confirmation phrase"
+                  placeholderTextColor="#3A3A5A"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={{
+                    backgroundColor: '#13132A',
+                    borderRadius: 10,
+                    paddingHorizontal: 14,
+                    paddingVertical: 12,
+                    color: '#E8E8F0',
+                    fontFamily: 'SpaceGrotesk_400Regular',
+                    fontSize: 13,
+                    borderWidth: 1,
+                    borderColor: confirmText === CONFIRM_PHRASE ? '#FF4444' : '#252545',
+                    marginBottom: 20,
+                  }}
+                />
+
+                <TouchableOpacity
+                  disabled={confirmText !== CONFIRM_PHRASE}
+                  onPress={async () => {
+                    // Defense-in-depth: never delete unless the typed phrase matches exactly,
+                    // even though the button is already disabled until it does.
+                    if (confirmText !== CONFIRM_PHRASE) return;
+                    await clearSessions();
+                    setDataSize(0);
+                    setAllSessions([]);
+                    setDeleteVisible(false);
+                    setConfirmText('');
+                    Alert.alert('Deleted', 'All session data has been erased.');
+                  }}
+                  style={{
+                    backgroundColor: confirmText === CONFIRM_PHRASE ? '#FF4444' : '#1A0A0A',
+                    borderRadius: 10,
+                    paddingVertical: 14,
+                    alignItems: 'center',
+                    marginBottom: 10,
+                    borderWidth: 1,
+                    borderColor: '#FF4444',
+                  }}
+                >
+                  <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: confirmText === CONFIRM_PHRASE ? '#FFFFFF' : '#FF4444', fontSize: 13, letterSpacing: 1 }}>
+                    Delete All Data
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => { setDeleteVisible(false); setConfirmText(''); }}
+                  style={{ paddingVertical: 12, alignItems: 'center' }}
+                >
+                  <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', color: '#7A7A9A', fontSize: 13 }}>Cancel</Text>
+                </TouchableOpacity>
+              </>
+            ) : viewDataVisible ? (
+              <>
+                <Text style={{ fontFamily: 'Syncopate_700Bold', fontSize: 14, color: '#E8E8F0', letterSpacing: 5, marginBottom: 6 }}>
+                  STORED DATA
+                </Text>
+                <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', fontSize: 12, color: '#7A7A9A', marginBottom: 20 }}>
+                  {allSessions.length} session{allSessions.length !== 1 ? 's' : ''} on-device · {formatBytes(dataSize)}
+                </Text>
+
+                <ScrollView style={{ maxHeight: height * 0.42, marginBottom: 16 }} showsVerticalScrollIndicator={false}>
+                  {playerGroups.length === 0 ? (
+                    <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', color: '#7A7A9A', fontSize: 13, textAlign: 'center', marginTop: 24 }}>
+                      No sessions yet.
+                    </Text>
+                  ) : (
+                    playerGroups.map(group => (
+                      <View key={group.key} style={{ marginBottom: 20 }}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 1.5, borderBottomColor: '#4FD1FF', marginBottom: 4 }}>
+                          <View>
+                            <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 13, color: '#E8E8F0' }}>
+                              {group.name}
+                            </Text>
+                            <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', fontSize: 11, color: '#7A7A9A' }}>
+                              {group.age}y · {group.sessions.length} session{group.sessions.length !== 1 ? 's' : ''}
+                            </Text>
+                          </View>
+                          <TouchableOpacity
+                            onPress={() => handleSharePlayerGroup(group.name, group.age, group.sessions)}
+                            style={{ backgroundColor: '#252545', borderRadius: 8, paddingHorizontal: 12, paddingVertical: 6 }}
+                          >
+                            <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#4FD1FF', fontSize: 11 }}>
+                              Export {group.name}
+                            </Text>
+                          </TouchableOpacity>
+                        </View>
+
+                        {group.sessions.map((s, i) => (
+                          <View key={s.session_id}
+                            style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.06)', paddingLeft: 8 }}
+                          >
+                            <View style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: '#252545', alignItems: 'center', justifyContent: 'center', marginRight: 10 }}>
+                              <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 10, color: '#7A7A9A' }}>
+                                {group.sessions.length - i}
+                              </Text>
+                            </View>
+                            <View style={{ flex: 1 }}>
+                              <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 11, color: '#E8E8F0', marginBottom: 1 }}>
+                                {formatTs(s.session_ts)}
+                              </Text>
+                              <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', fontSize: 11, color: '#7A7A9A' }}>
+                                {s.score} pts · {s.hit_rate_pct}% hit · {s.avg_reaction_ms}ms RT
+                              </Text>
+                            </View>
+                            <TouchableOpacity onPress={() => handleShareOne(s)}
+                              style={{ backgroundColor: '#252545', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}
+                            >
+                              <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#4FD1FF', fontSize: 11 }}>↗</Text>
+                            </TouchableOpacity>
+                          </View>
+                        ))}
+                      </View>
+                    ))
+                  )}
+                </ScrollView>
+
+                <TouchableOpacity
+                  onPress={handleShareAll}
+                  style={{ backgroundColor: '#4FD1FF', borderRadius: 10, paddingVertical: 14, alignItems: 'center', marginBottom: 10 }}
+                >
+                  <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#0D0D1A', fontSize: 13, letterSpacing: 1 }}>
+                    Export All Sessions ({allSessions.length})
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => setViewDataVisible(false)}
+                  style={{ backgroundColor: '#13132A', borderRadius: 12, paddingVertical: 15, alignItems: 'center' }}
+                >
+                  <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#E8E8F0', fontSize: 14, letterSpacing: 2 }}>Back</Text>
+                </TouchableOpacity>
+              </>
+            ) : (
               <>
                 <Text style={{ fontFamily: 'Syncopate_700Bold', fontSize: 14, color: '#E8E8F0', letterSpacing: 5, marginBottom: 6 }}>
                   MISSION CONTROL
@@ -221,6 +427,7 @@ export default function WelcomeScreen({ onBegin }: Props) {
                 </View>
 
                 <TouchableOpacity
+                  onPress={() => setViewDataVisible(true)}
                   onLongPress={() => { setConfirmText(''); setDeleteVisible(true); }}
                   delayLongPress={600}
                   activeOpacity={0.7}
@@ -229,7 +436,7 @@ export default function WelcomeScreen({ onBegin }: Props) {
                   <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 15, color: '#E8E8F0', marginBottom: 3 }}>Stored Data</Text>
                   <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', fontSize: 22, color: '#4FD1FF', marginTop: 4 }}>{formatBytes(dataSize)}</Text>
                   <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', fontSize: 12, color: '#7A7A9A', marginTop: 4 }}>
-                    All sessions on-device · long press to delete
+                    Tap to view · long press to delete
                   </Text>
                 </TouchableOpacity>
 
@@ -240,74 +447,9 @@ export default function WelcomeScreen({ onBegin }: Props) {
                   <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#E8E8F0', fontSize: 14, letterSpacing: 2 }}>Close</Text>
                 </TouchableOpacity>
               </>
-            ) : (
-              <>
-                <Text style={{ fontFamily: 'Syncopate_700Bold', fontSize: 13, color: '#FF4444', letterSpacing: 4, marginBottom: 10 }}>
-                  DANGER ZONE
-                </Text>
-                <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', fontSize: 13, color: '#E8E8F0', marginBottom: 20, lineHeight: 20 }}>
-                  Permanently erases all session data from every participant. Type the phrase below to confirm:
-                </Text>
-
-                <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 12, color: '#FF4444', marginBottom: 10, letterSpacing: 0.5 }}>
-                  {CONFIRM_PHRASE}
-                </Text>
-
-                <TextInput
-                  value={confirmText}
-                  onChangeText={setConfirmText}
-                  placeholder="Type confirmation phrase"
-                  placeholderTextColor="#3A3A5A"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={{
-                    backgroundColor: '#13132A',
-                    borderRadius: 10,
-                    paddingHorizontal: 14,
-                    paddingVertical: 12,
-                    color: '#E8E8F0',
-                    fontFamily: 'SpaceGrotesk_400Regular',
-                    fontSize: 13,
-                    borderWidth: 1,
-                    borderColor: confirmText === CONFIRM_PHRASE ? '#FF4444' : '#252545',
-                    marginBottom: 20,
-                  }}
-                />
-
-                <TouchableOpacity
-                  disabled={confirmText !== CONFIRM_PHRASE}
-                  onPress={async () => {
-                    await clearSessions();
-                    setDataSize(0);
-                    setDeleteVisible(false);
-                    setConfirmText('');
-                    Alert.alert('Deleted', 'All session data has been erased.');
-                  }}
-                  style={{
-                    backgroundColor: confirmText === CONFIRM_PHRASE ? '#FF4444' : '#1A0A0A',
-                    borderRadius: 10,
-                    paddingVertical: 14,
-                    alignItems: 'center',
-                    marginBottom: 10,
-                    borderWidth: 1,
-                    borderColor: '#FF4444',
-                  }}
-                >
-                  <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: confirmText === CONFIRM_PHRASE ? '#FFFFFF' : '#FF4444', fontSize: 13, letterSpacing: 1 }}>
-                    Delete All Data
-                  </Text>
-                </TouchableOpacity>
-
-                <TouchableOpacity
-                  onPress={() => { setDeleteVisible(false); setConfirmText(''); }}
-                  style={{ paddingVertical: 12, alignItems: 'center' }}
-                >
-                  <Text style={{ fontFamily: 'SpaceGrotesk_400Regular', color: '#7A7A9A', fontSize: 13 }}>Cancel</Text>
-                </TouchableOpacity>
-              </>
             )}
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </LinearGradient>
   );

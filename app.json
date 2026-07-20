@@ -1,13 +1,14 @@
 {
   "expo": {
-    "name": "ZetaNew",
-    "slug": "ZetaNew",
+    "name": "Zeta",
+    "slug": "Zeta",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/AppLogo.png",
     "userInterfaceStyle": "light",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "com.praneethm.zeta"
     },
     "android": {
       "adaptiveIcon": {
@@ -16,7 +17,8 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "package": "com.praneethm.zeta"
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -26,7 +28,13 @@
     },
     "plugins": [
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Allow Zeta to access motion data to detect a shake gesture during gameplay."
+        }
+      ]
     ]
   }
 }

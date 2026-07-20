@@ -24,6 +24,8 @@ export default function App() {
     setScreen('game');
   };
 
+  const quitGame = () => setScreen('welcome');
+
   const handleOnboardingComplete = (info: ParticipantInfo) => {
     setParticipantInfo(info);
     startGame();
@@ -32,9 +34,17 @@ export default function App() {
   return (
     <View style={{ flex: 1 }}>
       {screen === 'welcome'    && <WelcomeScreen onBegin={() => setScreen('onboarding')} />}
-      {screen === 'onboarding' && <OnboardingScreen onComplete={handleOnboardingComplete} />}
+      {screen === 'onboarding' && (
+        <OnboardingScreen onComplete={handleOnboardingComplete} onBack={() => setScreen('welcome')} />
+      )}
       {screen === 'game'       && participantInfo && (
-        <GameScreen key={gameKey} participantInfo={participantInfo} onGameOver={handleGameOver} />
+        <GameScreen
+          key={gameKey}
+          participantInfo={participantInfo}
+          onGameOver={handleGameOver}
+          onQuit={quitGame}
+          onRestart={startGame}
+        />
       )}
       {screen === 'results'    && sessionData && (
         <ResultsScreen

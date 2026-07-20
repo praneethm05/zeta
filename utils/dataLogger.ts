@@ -91,6 +91,7 @@ export interface SessionData {
   session_id: string;
   session_ts: string;
   game_duration_s: number;
+  completed: boolean;
   participant: ParticipantInfo;
   score: number;
   planets_spawned: number;
@@ -142,8 +143,13 @@ export function buildSessionData(params: {
   screenW: number;
   screenH: number;
   platform: string;
+  completed?: boolean;
+  actualDurationS?: number;
 }): SessionData {
-  const { trials, missedTaps, participant, score, screenW, screenH, platform } = params;
+  const {
+    trials, missedTaps, participant, score, screenW, screenH, platform,
+    completed = true, actualDurationS = 60,
+  } = params;
   const hits           = trials.filter(t => t.hit);
   const expired        = trials.filter(t => !t.hit);
   const allRts         = hits.map(t => t.reaction_ms!).filter(n => n > 0);
@@ -159,7 +165,8 @@ export function buildSessionData(params: {
   return {
     session_id:             `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     session_ts:             new Date().toISOString(),
-    game_duration_s:        60,
+    game_duration_s:        actualDurationS,
+    completed,
     participant,
     score,
     planets_spawned:        trials.length,

@@ -14,6 +14,7 @@ import { ParticipantInfo } from '../utils/dataLogger';
 
 interface Props {
   onComplete: (info: ParticipantInfo) => void;
+  onBack?: () => void;
 }
 
 type Gender        = ParticipantInfo['gender'];
@@ -80,7 +81,7 @@ function OptionButton({
   );
 }
 
-export default function OnboardingScreen({ onComplete }: Props) {
+export default function OnboardingScreen({ onComplete, onBack }: Props) {
   const [fontsLoaded] = useFonts({ Syncopate_700Bold, SpaceGrotesk_400Regular, SpaceGrotesk_600SemiBold });
 
   const [name,       setName]       = useState('');
@@ -117,12 +118,37 @@ export default function OnboardingScreen({ onComplete }: Props) {
     <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
       <View style={{ flex: 1, backgroundColor: BG }}>
         <StatusBar style="light" />
+
+        {onBack && (
+          <TouchableOpacity
+            onPress={onBack}
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={{
+              position:        'absolute',
+              top:              56,
+              left:             24,
+              zIndex:           10,
+              width:            40,
+              height:           40,
+              borderRadius:     20,
+              backgroundColor:  CARD,
+              borderWidth:      1.5,
+              borderColor:      BORDER,
+              alignItems:       'center',
+              justifyContent:   'center',
+            }}
+          >
+            <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', fontSize: 18, color: TEXT }}>‹</Text>
+          </TouchableOpacity>
+        )}
+
         <KeyboardAvoidingView
           style={{ flex: 1 }}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
           <ScrollView
-            contentContainerStyle={{ paddingHorizontal: 28, paddingTop: 80, paddingBottom: 48 }}
+            contentContainerStyle={{ paddingHorizontal: 28, paddingTop: onBack ? 116 : 80, paddingBottom: 48 }}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
