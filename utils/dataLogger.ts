@@ -222,3 +222,15 @@ export async function getAllSessions(): Promise<SessionData[]> {
 export async function clearSessions(): Promise<void> {
   await AsyncStorage.removeItem(STORAGE_KEY);
 }
+
+export async function deleteSession(sessionId: string): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(STORAGE_KEY);
+    if (!raw) return;
+    const sessions: SessionData[] = JSON.parse(raw);
+    const remaining = sessions.filter(s => s.session_id !== sessionId);
+    await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
+  } catch (e) {
+    console.error('[Zeta] deleteSession failed:', e);
+  }
+}

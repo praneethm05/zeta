@@ -23,7 +23,7 @@ import { useFonts, Syncopate_700Bold } from '@expo-google-fonts/syncopate';
 import { SpaceGrotesk_400Regular, SpaceGrotesk_600SemiBold } from '@expo-google-fonts/space-grotesk';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
-  getSettings, saveSettings, getStorageSizeBytes, clearSessions, getAllSessions,
+  getSettings, saveSettings, getStorageSizeBytes, clearSessions, getAllSessions, deleteSession,
   AppSettings, SessionData,
 } from './utils/dataLogger';
 
@@ -125,6 +125,30 @@ export default function WelcomeScreen({ onBegin }: Props) {
   const handleShareAll = async () => {
     const sessions = await getAllSessions();
     shareJson(JSON.stringify(sessions, null, 2), `Zeta All Sessions (${sessions.length})`);
+  };
+
+  const refreshData = async () => {
+    const [sessions, size] = await Promise.all([getAllSessions(), getStorageSizeBytes()]);
+    setAllSessions([...sessions].reverse()); // newest first
+    setDataSize(size);
+  };
+
+  const handleDeleteOne = (s: SessionData) => {
+    Alert.alert(
+      'Delete session?',
+      `${s.participant.name} \u00b7 ${formatTs(s.session_ts)}\n${s.score} pts \u2014 permanently erased.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteSession(s.session_id);
+            await refreshData();
+          },
+        },
+      ],
+    );
   };
 
   useEffect(() => {
@@ -359,11 +383,18 @@ export default function WelcomeScreen({ onBegin }: Props) {
                                 {s.score} pts · {s.hit_rate_pct}% hit · {s.avg_reaction_ms}ms RT
                               </Text>
                             </View>
-                            <TouchableOpacity onPress={() => handleShareOne(s)}
-                              style={{ backgroundColor: '#252545', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}
-                            >
-                              <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#4FD1FF', fontSize: 11 }}>↗</Text>
-                            </TouchableOpacity>
+                            <View style={{ flexDirection: 'row', gap: 6 }}>
+                              <TouchableOpacity onPress={() => handleShareOne(s)}
+                                style={{ backgroundColor: '#252545', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 }}
+                              >
+                                <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#4FD1FF', fontSize: 11 }}>↗</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity onPress={() => handleDeleteOne(s)}
+                                style={{ backgroundColor: '#2A1218', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: 'rgba(255,68,68,0.45)' }}
+                              >
+                                <Text style={{ fontFamily: 'SpaceGrotesk_600SemiBold', color: '#FF4444', fontSize: 11 }}>✕</Text>
+                              </TouchableOpacity>
+                            </View>
                           </View>
                         ))}
                       </View>
